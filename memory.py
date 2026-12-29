@@ -4,20 +4,36 @@ from pathlib import Path
 MEMORY_FILE = Path(__file__).parent / "memory.json"
 
 
-def load_memory():
+def get_memories():
     if MEMORY_FILE.exists():
-        with open(MEMORY_FILE, "r", encoding="utf-8") as file:
-            return json.load(file)
+        try:
+            with open(
+                MEMORY_FILE,
+                "r",
+                encoding="utf-8"
+            ) as file:
+                data = json.load(file)
+
+            return data if isinstance(data, list) else []
+
+        except (json.JSONDecodeError, OSError):
+            return []
+
     return []
 
 
-def save_memory(text):
-    memories = load_memory()
-    memories.append(text)
+def save_memory(information):
+    memories = get_memories()
 
-    with open(MEMORY_FILE, "w", encoding="utf-8") as file:
-        json.dump(memories, file, indent=4)
+    memories.append(information)
 
-
-def get_memories():
-    return load_memory()
+    with open(
+        MEMORY_FILE,
+        "w",
+        encoding="utf-8"
+    ) as file:
+        json.dump(
+            memories,
+            file,
+            indent=4
+        )
