@@ -1,17 +1,14 @@
 import streamlit as st
-import requests
 import os
-import tempfile
 import json
+import tempfile
 from pathlib import Path
-import pyttsx3
-
 from google import genai
 from ddgs import DDGS
 from memory import save_memory, get_memories
 from pypdf import PdfReader
 from streamlit_mic_recorder import speech_to_text
-
+from gtts import gTTS
 
 # ==================================
 # PAGE SETTINGS
@@ -26,150 +23,20 @@ st.set_page_config(
 st.title("🤖 My AI")
 st.caption("Your Personal AI Assistant")
 
-
 # ==================================
-# AI MODEL SELECTION
-# ==================================
-
-ai_choice = st.sidebar.selectbox(
-    "Choose AI Model",
-    [
-        "Gemini (Cloud)",
-        "Ollama (Local)"
-    ]
-)
-
-st.sidebar.info(
-    "Gemini Cloud is recommended for Streamlit Community Cloud."
-)
-
-
-# ==================================
-# DAILY TASK STORAGE
+# GEMINI CONNECTION
 # ==================================
 
-TASK_FILE = Path(__file__).parent / "tasks.json"
+api_key = st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
 
+if not api_key:
+    st.error("Gemini API key not found. Add GEMINI_API_KEY in Streamlit Secrets.")
+    st.stop()
 
-def load_tasks():
-    if TASK_FILE.exists():
-        try:
-            with open(TASK_FILE, "r", encoding="utf-8") as file:
-                data = json.load(file)
-
-            return data if isinstance(data, list) else []
-
-        except (json.JSONDecodeError, OSError):
-            return []
-
-    return []
-
-
-def save_tasks(tasks):
-    with open(TASK_FILE, "w", encoding="utf-8") as file:
-        json.dump(tasks, file, indent=4)
-
+client = genai.Client(api_key=api_key)
 
 # ==================================
-# WEB SEARCH
-# ==================================
-
-def web_search(query):
-    try:
-        results = DDGS().text(
-            query,
-            max_results=5
-        )
-
-        if not results:
-            return "No search results found."
-
-        search_text = ""
-
-        for result in results:
-            search_text += (
-                f"\nTitle: {result.get('title', '')}\n"
-                f"Summary: {result.get('body', '')}\n"
-                f"Link: {result.get('href', '')}\n"
-            )
-
-        return search_text
-
-    except Exception as error:
-        return f"Web search error: {error}"
-
-
-# ==================================
-# VOICE OUTPUT
-# ==================================
-
-def speak_answer(answer):
-    audio_path = None
-
-    try:
-        file_descriptor, audio_path = tempfile.mkstemp(
-            suffix=".wav"
-        )
-
-        os.close(file_descriptor)
-
-        engine = pyttsx3.init()
-        engine.setProperty("rate", 165)
-
-        engine.save_to_file(
-            answer,
-            audio_path
-        )
-
-        engine.runAndWait()
-        engine.stop()
-
-        if (
-            os.path.exists(audio_path)
-            and os.path.getsize(audio_path) > 0
-        ):
-            with open(audio_path, "rb") as audio_file:
-                audio_bytes = audio_file.read()
-
-            st.audio(
-                audio_bytes,
-                format="audio/wav"
-            )
-
-        else:
-            st.warning(
-                "Voice audio could not be generated."
-            )
-
-    except Exception as error:
-        st.warning(
-            f"Voice output unavailable: {error}"
-        )
-
-    finally:
-        if audio_path and os.path.exists(audio_path):
-            try:
-                os.remove(audio_path)
-            except OSError:
-                pass
-
-
-# ==================================
-# ASSISTANT MODES
-# ==================================
-
-study_mode = st.selectbox(
-    "Choose your assistant mode",
-    [
-        "General Assistant",
-        "Study Assistant",
-        "Coding Assistant"
-    ]
-)
-
-
-# ==================================
-# CHAT HISTORY
+# SESSION STATE
 # ==================================
 
 if "messages" not in st.session_state:
@@ -178,16 +45,95 @@ if "messages" not in st.session_state:
 if "last_voice_text" not in st.session_state:
     st.session_state.last_voice_text = ""
 
+# ==================================
+# MODEL AND MODE
+# ==================================
+
+ai_choice = st.sidebar.selectbox(
+    "Choose AI Model",
+    ["Gemini Cloud"]
+)
+
+study_mode = st.selectbox(
+    "Choose Assistant Mode",
+    ["General Assistant", "Study Assistant", "Coding Assistant"]
+)
+
+# ==================================
+# TASK STORAGE
+# ==================================
+
+TASK_FILE = Path(__file__).parent / "tasks.json"
+
+def load_tasks():
+    try:
+        if TASK_FILE.exists():
+            with open(TASK_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+    except (OSError, json.JSONDecodeError):
+        pass
+    return []
+
+def save_tasks(tasks):
+    with open(TASK_FILE, "w", encoding="utf-8") as f:
+        json.dump(tasks, f, indent=4)
+
+# ==================================
+# WEB SEARCH
+# ==================================
+
+def web_search(query):
+    try:
+        results = DDGS().text(query, max_results=5)
+        if not results:
+            return "No search results found."
+
+        output = ""
+        for result in results:
+            output += (
+                f"\nTitle: {result.get('title', '')}\n"
+                f"Summary: {result.get('body', '')}\n"
+                f"Link: {result.get('href', '')}\n"
+            )
+        return output
+
+    except Exception as error:
+        return f"Web search error: {error}"
+
+# ==================================
+# VOICE OUTPUT
+# ==================================
+
+def speak_answer(answer):
+    try:
+        with tempfile.NamedTemporaryFile(
+            suffix=".mp3", delete=False
+        ) as temp:
+            audio_path = temp.name
+
+        tts = gTTS(text=answer, lang="en")
+        tts.save(audio_path)
+
+        with open(audio_path, "rb") as audio:
+            st.audio(audio.read(), format="audio/mp3")
+
+    except Exception as error:
+        st.warning(f"Voice output unavailable: {error}")
+
+    finally:
+        if "audio_path" in locals() and os.path.exists(audio_path):
+            os.remove(audio_path)
 
 # ==================================
 # PDF UPLOAD
 # ==================================
 
 st.divider()
-st.subheader("📚 Upload your PDF")
+st.subheader("📚 Upload PDF")
 
 uploaded_file = st.file_uploader(
-    "Choose a PDF document",
+    "Choose a PDF file",
     type=["pdf"]
 )
 
@@ -196,31 +142,18 @@ pdf_text = ""
 if uploaded_file:
     try:
         reader = PdfReader(uploaded_file)
-
         pdf_text = "\n".join(
             page.extract_text() or ""
             for page in reader.pages
         )
-
-        st.success(
-            "PDF uploaded successfully!"
-        )
-
-        st.write(
-            "Total pages:",
-            len(reader.pages)
-        )
+        st.success("PDF uploaded successfully!")
+        st.write("Total pages:", len(reader.pages))
 
         if not pdf_text.strip():
-            st.warning(
-                "No readable text found in this PDF."
-            )
+            st.warning("No readable text found in this PDF.")
 
     except Exception as error:
-        st.error(
-            f"PDF error: {error}"
-        )
-
+        st.error(f"PDF error: {error}")
 
 # ==================================
 # PERSONAL MEMORY
@@ -229,17 +162,16 @@ if uploaded_file:
 st.divider()
 st.subheader("🧠 My Personal Memory")
 
-memories = get_memories()
-
-if memories:
+try:
+    memories = get_memories()
     for item in memories:
         st.write("📌", item)
 
-else:
-    st.info(
-        "No memories saved yet. Use Remember: in chat."
-    )
+    if not memories:
+        st.info("No memories saved yet. Type Remember: in chat.")
 
+except Exception as error:
+    st.warning(f"Memory error: {error}")
 
 # ==================================
 # DAILY TASK MANAGER
@@ -250,103 +182,53 @@ st.subheader("📅 My Daily Tasks")
 
 tasks = load_tasks()
 
-new_task = st.text_input(
-    "Enter a new task",
-    key="new_task_input"
-)
+new_task = st.text_input("Enter a new task")
 
 if st.button("➕ Add Task"):
-
     if new_task.strip():
-
         tasks.append({
             "task": new_task.strip(),
             "completed": False
         })
-
         save_tasks(tasks)
-
-        st.success(
-            "Task added successfully!"
-        )
-
+        st.success("Task added!")
         st.rerun()
-
     else:
-        st.warning(
-            "Please enter a task."
-        )
-
-
-st.write("### Your Tasks")
+        st.warning("Enter a task first.")
 
 tasks = load_tasks()
 
-if tasks:
+for i, task in enumerate(tasks):
+    col1, col2 = st.columns([4, 1])
 
-    for i, task in enumerate(tasks):
+    with col1:
+        completed = st.checkbox(
+            task["task"],
+            value=task["completed"],
+            key=f"task_{i}"
+        )
 
-        col1, col2 = st.columns([4, 1])
+        if completed != task["completed"]:
+            tasks[i]["completed"] = completed
+            save_tasks(tasks)
+            st.rerun()
 
-        with col1:
-
-            completed = st.checkbox(
-                task["task"],
-                value=task["completed"],
-                key=f"task_{i}_{task['task']}"
-            )
-
-            if completed != task["completed"]:
-
-                tasks[i]["completed"] = completed
-
-                save_tasks(tasks)
-
-                st.rerun()
-
-        with col2:
-
-            if st.button(
-                "🗑️ Delete",
-                key=f"delete_{i}"
-            ):
-
-                tasks.pop(i)
-
-                save_tasks(tasks)
-
-                st.rerun()
-
-else:
-    st.info(
-        "No tasks yet. Add your first task!"
-    )
-
+    with col2:
+        if st.button("🗑️ Delete", key=f"delete_{i}"):
+            tasks.pop(i)
+            save_tasks(tasks)
+            st.rerun()
 
 # ==================================
-# DISPLAY CHAT HISTORY
+# CHAT HISTORY
 # ==================================
 
 st.divider()
 st.subheader("💬 Chat with My AI")
 
 for message in st.session_state.messages:
-
     with st.chat_message(message["role"]):
-
-        st.markdown(
-            message["content"]
-        )
-
-
-# ==================================
-# TEXT INPUT
-# ==================================
-
-prompt = st.chat_input(
-    "Ask My AI anything..."
-)
-
+        st.markdown(message["content"])
 
 # ==================================
 # VOICE INPUT
@@ -359,17 +241,14 @@ voice_text = speech_to_text(
     key="voice_input"
 )
 
-if voice_text:
+prompt = st.chat_input("Ask My AI anything...")
 
-    if voice_text != st.session_state.last_voice_text:
-
-        prompt = voice_text
-
-        st.session_state.last_voice_text = voice_text
-
+if voice_text and voice_text != st.session_state.last_voice_text:
+    prompt = voice_text
+    st.session_state.last_voice_text = voice_text
 
 # ==================================
-# PROCESS USER QUESTION
+# PROCESS QUESTION
 # ==================================
 
 if prompt:
@@ -384,126 +263,128 @@ if prompt:
 
     with st.chat_message("assistant"):
 
-        with st.spinner(
-            f"{ai_choice} is thinking..."
-        ):
+        with st.spinner("My AI is thinking..."):
 
             try:
-
                 command = prompt.lower().strip()
 
-                # ==========================
-                # PERSONAL MEMORY COMMAND
-                # ==========================
-
+                # SAVE MEMORY
                 if command.startswith("remember:"):
-
-                    information = prompt[9:].strip()
+                    information = prompt[len("remember:"):].strip()
 
                     if information:
-
                         save_memory(information)
-
-                        answer = (
-                            "I've saved that information "
-                            "in my memory!"
-                        )
-
+                        answer = "I've saved that information in my memory!"
                     else:
-                        answer = (
-                            "Please tell me what to remember."
-                        )
+                        answer = "Please tell me what to remember."
 
-                # ==========================
-                # ADD TASK COMMAND
-                # ==========================
-
+                # ADD TASK
                 elif command.startswith("add task:"):
-
-                    task_name = prompt[
-                        len("add task:"):
-                    ].strip()
+                    task_name = prompt[len("add task:"):].strip()
 
                     if task_name:
-
                         tasks = load_tasks()
-
                         tasks.append({
                             "task": task_name,
                             "completed": False
                         })
-
                         save_tasks(tasks)
-
-                        answer = (
-                            f"Task added successfully: {task_name}"
-                        )
-
+                        answer = f"Task added: {task_name}"
                     else:
-                        answer = (
-                            "Please enter a task name."
-                        )
+                        answer = "Please enter a task name."
 
-                # ==========================
                 # SHOW PENDING TASKS
-                # ==========================
-
-                elif command in [
-                    "show my pending tasks",
-                    "show pending tasks"
-                ]:
-
-                    tasks = load_tasks()
-
+                elif command in ["show pending tasks", "show my pending tasks"]:
                     pending = [
-                        task["task"]
-                        for task in tasks
-                        if not task["completed"]
+                        t["task"] for t in load_tasks()
+                        if not t["completed"]
                     ]
+                    answer = (
+                        "Your pending tasks:\n" + "\n".join(f"- {t}" for t in pending)
+                        if pending else "You have no pending tasks!"
+                    )
 
-                    if pending:
-
-                        answer = (
-                            "Your pending tasks:\n"
-                            + "\n".join(
-                                f"- {task}"
-                                for task in pending
-                            )
-                        )
-
-                    else:
-                        answer = (
-                            "You have no pending tasks!"
-                        )
-
-                # ==========================
                 # SHOW COMPLETED TASKS
-                # ==========================
-
-                elif command in [
-                    "show my completed tasks",
-                    "show completed tasks"
-                ]:
-
-                    tasks = load_tasks()
-
+                elif command in ["show completed tasks", "show my completed tasks"]:
                     completed = [
-                        task["task"]
-                        for task in tasks
-                        if task["completed"]
+                        t["task"] for t in load_tasks()
+                        if t["completed"]
                     ]
+                    answer = (
+                        "Your completed tasks:\n" + "\n".join(f"- {t}" for t in completed)
+                        if completed else "You have no completed tasks yet."
+                    )
 
-                    if completed:
+                else:
+                    # WEB SEARCH COMMAND
+                    search_context = ""
 
-                        answer = (
-                            "Your completed tasks:\n"
-                            + "\n".join(
-                                f"- {task}"
-                                for task in completed
-                            )
-                        )
+                    if command.startswith("search:"):
+                        query = prompt[len("search:"):].strip()
+                        search_context = web_search(query)
 
-                    else:
-                        answer = (
-                            "You have no completed tasks yet."
-                        )
+                    # MEMORY CONTEXT
+                    memory_context = "\n".join(
+                        str(item) for item in get_memories()
+                    )
+
+                    # PDF CONTEXT
+                    document_context = pdf_text[:12000]
+
+                    mode_instructions = {
+                        "General Assistant": "Answer clearly and helpfully.",
+                        "Study Assistant": "Explain in simple student-friendly language with examples.",
+                        "Coding Assistant": "Explain code step by step and provide working examples."
+                    }
+
+                    system_prompt = f"""
+                    You are My AI, a helpful personal AI assistant.
+
+                    Mode: {study_mode}
+                    Instructions: {mode_instructions[study_mode]}
+
+                    User memories:
+                    {memory_context}
+
+                    Uploaded PDF content:
+                    {document_context}
+
+                    Web search results:
+                    {search_context}
+
+                    Use the provided PDF and search results when relevant.
+                    Do not invent information.
+                    """
+
+                    response = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=[
+                            system_prompt,
+                            *[
+                                f"{m['role']}: {m['content']}"
+                                for m in st.session_state.messages[-10:]
+                            ]
+                        ]
+                    )
+
+                    answer = response.text or "I couldn't generate an answer."
+
+                st.markdown(answer)
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": answer
+                })
+
+                # VOICE OUTPUT
+                if st.button("🔊 Speak Answer", key="speak_answer"):
+                    speak_answer(answer)
+
+            except Exception as error:
+                answer = f"Error: {error}"
+                st.error(answer)
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": answer
+                })
