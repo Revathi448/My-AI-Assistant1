@@ -1,7 +1,8 @@
 streamlit
 requests
-pyttsx3
 google-genai
 ddgs
 pypdf
 streamlit-mic-recorder
+gTTS
+Pillow
