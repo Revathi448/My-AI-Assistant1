@@ -371,6 +371,15 @@ if prompt:
                     answer = response.text or "I couldn't generate an answer."
 
                 st.markdown(answer)
+                if st.button("🔊 Speak Answer"):
+    try:
+        tts = gTTS(text=str(answer), lang="en")
+        audio_buffer = io.BytesIO()
+        tts.write_to_fp(audio_buffer)
+        audio_buffer.seek(0)
+        st.audio(audio_buffer, format="audio/mp3")
+    except Exception as e:
+        st.error(f"Voice output error: {e}")
 
                 st.session_state.messages.append({
                     "role": "assistant",
