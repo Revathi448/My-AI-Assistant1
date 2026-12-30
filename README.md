@@ -60,3 +60,7 @@ Developed as a B.Tech Computer Science and Engineering (Artificial Intelligence)
 📌 Project Status
 
 Main application features implemented and tested.
+
+## Live Demo
+
+[Click here to use My AI Assistant](https://my-ai-assistant1-9fm6ucgfscvndwfcpmjks5.streamlit.app/)
