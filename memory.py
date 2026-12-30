@@ -4,14 +4,10 @@ from pathlib import Path
 MEMORY_FILE = Path(__file__).parent / "memory.json"
 
 
-def get_memories():
+def load_memory():
     if MEMORY_FILE.exists():
         try:
-            with open(
-                MEMORY_FILE,
-                "r",
-                encoding="utf-8"
-            ) as file:
+            with open(MEMORY_FILE, "r", encoding="utf-8") as file:
                 data = json.load(file)
 
             return data if isinstance(data, list) else []
@@ -22,18 +18,16 @@ def get_memories():
     return []
 
 
+def get_memories():
+    return load_memory()
+
+
 def save_memory(information):
-    memories = get_memories()
+    memories = load_memory()
 
     memories.append(information)
 
-    with open(
-        MEMORY_FILE,
-        "w",
-        encoding="utf-8"
-    ) as file:
-        json.dump(
-            memories,
-            file,
-            indent=4
-        )
+    with open(MEMORY_FILE, "w", encoding="utf-8") as file:
+        json.dump(memories, file, indent=4)
+
+    return True
